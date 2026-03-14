@@ -1,0 +1,194 @@
+// Q+ Kernel Example
+// A minimal kernel written in Q+
+
+module kernel.main;
+
+import std.memory;
+import std.cpu;
+import std.interrupts;
+import std.vga;
+
+// Kernel entry point
+#[no_mangle]
+#[naked]
+pub fn kernel_main() -> void {
+    // Initialize kernel
+    unsafe {
+        // Set up stack
+        asm volatile (
+            "mov $0x100000, %rsp\n"
+            "call kernel_init\n"
+        );
+    }
+}
+
+fn kernel_init() -> void {
+    // Initialize VGA
+    vga::init();
+    vga::clear_screen();
+    vga::write_string("Q+ Kernel v0.1.0\n", vga::Color::White, vga::Color::Blue);
+    
+    // Initialize memory manager
+    memory::init();
+    
+    // Initialize interrupt handlers
+    interrupts::init();
+    
+    // Enable interrupts
+    cpu::enable_interrupts();
+    
+    vga::write_string("Kernel initialized successfully!\n", vga::Color::Green, vga::Color::Black);
+    
+    // Main kernel loop
+    kernel_loop();
+}
+
+fn kernel_loop() -> void {
+    loop {
+        // Halt until next interrupt
+        cpu::halt();
+    }
+}
+
+// System calls
+pub fn sys_read(fd: u32, buffer: *mut u8, count: u32) -> isize {
+    match fd {
+        0 => { // stdin
+            // Read from keyboard buffer
+            keyboard::read_buffer(buffer, count)
+        }
+        _ => {
+            -1 // Error: invalid file descriptor
+        }
+    }
+}
+
+pub fn sys_write(fd: u32, buffer: *const u8, count: u32) -> isize {
+    match fd {
+        1 => { // stdout
+            vga::write_buffer(buffer, count);
+            count as isize
+        }
+        2 => { // stderr
+            vga::write_buffer_color(buffer, count, vga::Color::Red, vga::Color::Black);
+            count as isize
+        }
+        _ => {
+            -1 // Error: invalid file descriptor
+        }
+    }
+}
+
+// Memory management
+pub fn sys_malloc(size: u32) -> *mut void {
+    memory::allocate(size)
+}
+
+pub fn sys_free(ptr: *mut void) -> void {
+    memory::deallocate(ptr)
+}
+
+// Process management
+pub fn sys_fork() -> u32 {
+    process::fork()
+}
+
+pub fn sys_exec(path: *const char, args: *const *const char) -> isize {
+    process::exec(path, args)
+}
+
+pub fn sys_exit(code: u32) -> void {
+    process::exit(code)
+}
+
+// Interrupt handlers
+interrupt fn timer_handler() -> void {
+    // Update system time
+    time::tick();
+    
+    // Schedule next process
+    scheduler::schedule();
+    
+    // Send EOI to PIC
+    cpu::outb(0x20, 0x20);
+}
+
+interrupt fn keyboard_handler() -> void {
+    let scancode = cpu::inb(0x60);
+    
+    // Process key press
+    keyboard::handle_scancode(scancode);
+    
+    // Send EOI to PIC
+    cpu::outb(0x20, 0x20);
+}
+
+// Page fault handler
+interrupt fn page_fault_handler() -> void {
+    let fault_addr = cpu::get_cr2();
+    
+    vga::write_string("Page fault at address: ", vga::Color::Red, vga::Color::Black);
+    vga::write_hex(fault_addr, vga::Color::Red, vga::Color::Black);
+    vga::write_string("\n", vga::Color::Red, vga::Color::Black);
+    
+    // Kill current process
+    process::kill_current();
+}
+
+// Double fault handler
+interrupt fn double_fault_handler() -> void {
+    vga::write_string("Double fault! System halted.\n", vga::Color::Red, vga::Color::Black);
+    
+    loop {
+        cpu::halt();
+    }
+}
+
+// Kernel panic
+pub fn panic(message: *const char) -> void {
+    // Disable interrupts
+    cpu::disable_interrupts();
+    
+    // Clear screen and show panic message
+    vga::clear_screen();
+    vga::write_string("KERNEL PANIC\n", vga::Color::Red, vga::Color::White);
+    vga::write_string(message, vga::Color::White, vga::Color::Red);
+    
+    // Halt system
+    loop {
+        cpu::halt();
+    }
+}
+
+// Assert macro
+macro assert(condition: bool, message: *const char) -> void {
+    if !condition {
+        panic(message);
+    }
+}
+
+// Kernel info
+const KERNEL_VERSION: *const char = "0.1.0";
+const KERNEL_NAME: *const char = "Q+";
+
+pub fn get_kernel_info() -> KernelInfo {
+    KernelInfo {
+        name: KERNEL_NAME,
+        version: KERNEL_VERSION,
+        build_time: comptime get_build_time(),
+        memory_size: memory::get_total_memory(),
+    }
+}
+
+struct KernelInfo {
+    name: *const char,
+    version: *const char,
+    build_time: *const char,
+    memory_size: u64,
+}
+
+// Build time at compile time
+comptime fn get_build_time() -> *const char {
+    // This would be replaced by build script
+    "2024-01-01 12:00:00"
+}

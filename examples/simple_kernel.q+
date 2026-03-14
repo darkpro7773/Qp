@@ -1,0 +1,117 @@
+// Simple Q+ Kernel Example
+// Perfect for testing the IDE
+
+module simple.main;
+
+import std.io;
+import std.memory;
+import std.cpu;
+
+// Simple kernel entry point
+#[no_mangle]
+pub fn kernel_main() -> void {
+    // Initialize screen
+    clear_screen();
+    
+    // Print welcome message
+    print_string("Welcome to Q+ OS!", 0, 0, 0x0F); // White on black
+    
+    // Print system info
+    print_string("Kernel Version: 1.0.0", 0, 2, 0x0A); // Light green
+    
+    // Test basic operations
+    let counter = 0;
+    
+    // Main loop
+    loop {
+        counter += 1;
+        
+        // Print counter every 1000 iterations
+        if counter % 1000 == 0 {
+            print_number(counter, 0, 4, 0x0E); // Yellow
+            
+            // Simple delay
+            for i in 0..100000 {
+                cpu::nop();
+            }
+        }
+        
+        cpu::halt();
+    }
+}
+
+// Clear VGA screen
+fn clear_screen() -> void {
+    let vga = 0xB8000 as *mut u16;
+    
+    for i in 0..(80 * 25) {
+        unsafe {
+            *vga.offset(i) = 0x0F20; // Space with white on black
+        }
+    }
+}
+
+// Print string at position with color
+fn print_string(s: *const char, x: u32, y: u32, color: u8) -> void {
+    let vga = 0xB8000 as *mut u16;
+    let offset = (y * 80 + x) as isize;
+    
+    let mut i = 0;
+    unsafe {
+        loop {
+            let c = *s.offset(i);
+            if c == '\0' {
+                break;
+            }
+            
+            let char_code = c as u16;
+            let color_code = color as u16;
+            *vga.offset(offset + i) = (color_code << 8) | char_code;
+            i += 1;
+        }
+    }
+}
+
+// Print number at position with color
+fn print_number(n: u32, x: u32, y: u32, color: u8) -> void {
+    // Convert number to string
+    let mut buffer = [10]u8; // Max 10 digits for u32
+    let mut i = 0;
+    let mut num = n;
+    
+    if num == 0 {
+        buffer[i] = '0' as u8;
+        i += 1;
+    } else {
+        while num > 0 && i < 10 {
+            let digit = (num % 10) + ('0' as u8);
+            buffer[i] = digit;
+            num /= 10;
+            i += 1;
+        }
+    }
+    
+    // Reverse the buffer
+    let mut start = 0;
+    let mut end = i - 1;
+    while start < end {
+        let temp = buffer[start];
+        buffer[start] = buffer[end];
+        buffer[end] = temp;
+        start += 1;
+        end -= 1;
+    }
+    
+    // Add null terminator
+    buffer[i] = '\0' as u8;
+    
+    // Print the string
+    print_string(buffer.as_ptr() as *const char, x, y, color);
+}
+
+// Simple delay function
+fn delay(count: u32) -> void {
+    for i in 0..count {
+        cpu::nop();
+    }
+}

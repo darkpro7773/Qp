@@ -1,0 +1,315 @@
+// Q+ Driver Example
+// A simple keyboard driver written in Q+
+
+module drivers.keyboard;
+
+import std.cpu;
+import std.interrupts;
+import std.memory;
+
+// Keyboard controller ports
+const KEYBOARD_DATA_PORT: u16 = 0x60;
+const KEYBOARD_STATUS_PORT: u16 = 0x64;
+const KEYBOARD_COMMAND_PORT: u16 = 0x64;
+
+// Keyboard scancode set
+pub enum ScancodeSet {
+    Set1 = 1,
+    Set2 = 2,
+}
+
+// Keyboard state
+struct KeyboardState {
+    buffer: [256]u8,
+    buffer_head: u32,
+    buffer_tail: u32,
+    shift_pressed: bool,
+    ctrl_pressed: bool,
+    alt_pressed: bool,
+    caps_lock: bool,
+    num_lock: bool,
+    scroll_lock: bool,
+}
+
+static mut keyboard_state: KeyboardState;
+
+// Scancode to ASCII conversion table (US layout)
+static SCANCODE_TABLE: [128]u8 = [
+    0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\b',
+    '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n',
+    0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',
+    0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0,
+    '*', 0, ' ', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
+    '2', '3', '0', '.', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+// Shifted scancode table
+static SCANCODE_TABLE_SHIFTED: [128]u8 = [
+    0, 0, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '\b',
+    '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n',
+    0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~',
+    0, '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0,
+    '*', 0, ' ', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, '7', '8', '9', '-', '4', '5', '6', '+', '1',
+    '2', '3', '0', '.', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+// Special key scancodes
+const SCANCODE_LEFT_SHIFT: u8 = 0x2A;
+const SCANCODE_RIGHT_SHIFT: u8 = 0x36;
+const SCANCODE_LEFT_CTRL: u8 = 0x1D;
+const SCANCODE_LEFT_ALT: u8 = 0x38;
+const SCANCODE_CAPS_LOCK: u8 = 0x3A;
+const SCANCODE_NUM_LOCK: u8 = 0x45;
+const SCANCODE_SCROLL_LOCK: u8 = 0x46;
+const SCANCODE_ESCAPE: u8 = 0x01;
+
+// Initialize keyboard driver
+pub fn init() -> void {
+    unsafe {
+        // Initialize keyboard state
+        keyboard_state = KeyboardState {
+            buffer: [0; 256],
+            buffer_head: 0,
+            buffer_tail: 0,
+            shift_pressed: false,
+            ctrl_pressed: false,
+            alt_pressed: false,
+            caps_lock: false,
+            num_lock: false,
+            scroll_lock: false,
+        };
+        
+        // Register interrupt handler
+        interrupts::register_handler(1, keyboard_interrupt_handler);
+        
+        // Enable keyboard
+        enable_keyboard();
+    }
+}
+
+// Enable keyboard
+fn enable_keyboard() -> void {
+    // Send command to enable keyboard
+    cpu::outb(KEYBOARD_COMMAND_PORT, 0xAE); // Enable keyboard
+    cpu::outb(KEYBOARD_DATA_PORT, 0xF4);    // Enable scanning
+}
+
+// Disable keyboard
+fn disable_keyboard() -> void {
+    cpu::outb(KEYBOARD_COMMAND_PORT, 0xAD); // Disable keyboard
+}
+
+// Keyboard interrupt handler
+interrupt fn keyboard_interrupt_handler() -> void {
+    unsafe {
+        let scancode = cpu::inb(KEYBOARD_DATA_PORT);
+        handle_scancode(scancode);
+    }
+    
+    // Send EOI to PIC
+    cpu::outb(0x20, 0x20);
+}
+
+// Handle keyboard scancode
+pub fn handle_scancode(scancode: u8) -> void {
+    unsafe {
+        let is_release = scancode & 0x80 != 0;
+        let keycode = scancode & 0x7F;
+        
+        match keycode {
+            SCANCODE_LEFT_SHIFT | SCANCODE_RIGHT_SHIFT => {
+                keyboard_state.shift_pressed = !is_release;
+            }
+            SCANCODE_LEFT_CTRL => {
+                keyboard_state.ctrl_pressed = !is_release;
+            }
+            SCANCODE_LEFT_ALT => {
+                keyboard_state.alt_pressed = !is_release;
+            }
+            SCANCODE_CAPS_LOCK => {
+                if !is_release {
+                    keyboard_state.caps_lock = !keyboard_state.caps_lock;
+                }
+            }
+            SCANCODE_NUM_LOCK => {
+                if !is_release {
+                    keyboard_state.num_lock = !keyboard_state.num_lock;
+                }
+            }
+            SCANCODE_SCROLL_LOCK => {
+                if !is_release {
+                    keyboard_state.scroll_lock = !keyboard_state.scroll_lock;
+                }
+            }
+            _ => {
+                if !is_release {
+                    let ascii = scancode_to_ascii(keycode);
+                    if ascii != 0 {
+                        put_char(ascii);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Convert scancode to ASCII
+fn scancode_to_ascii(scancode: u8) -> u8 {
+    unsafe {
+        if scancode >= 128 {
+            return 0;
+        }
+        
+        let table = if keyboard_state.shift_pressed {
+            &SCANCODE_TABLE_SHIFTED
+        } else {
+            &SCANCODE_TABLE
+        };
+        
+        let mut ascii = table[scancode as usize];
+        
+        // Handle caps lock for letters
+        if ascii >= 'a' && ascii <= 'z' {
+            if keyboard_state.caps_lock {
+                ascii = ascii - ('a' - 'A');
+            }
+        } else if ascii >= 'A' && ascii <= 'Z' {
+            if keyboard_state.caps_lock {
+                ascii = ascii + ('a' - 'A');
+            }
+        }
+        
+        ascii
+    }
+}
+
+// Put character in keyboard buffer
+fn put_char(c: u8) -> void {
+    unsafe {
+        let next_tail = (keyboard_state.buffer_tail + 1) % 256;
+        
+        if next_tail != keyboard_state.buffer_head {
+            keyboard_state.buffer[keyboard_state.buffer_tail as usize] = c;
+            keyboard_state.buffer_tail = next_tail;
+        }
+    }
+}
+
+// Read character from keyboard buffer
+pub fn read_char() -> u8 {
+    unsafe {
+        while keyboard_state.buffer_head == keyboard_state.buffer_tail {
+            cpu::halt(); // Wait for interrupt
+        }
+        
+        let c = keyboard_state.buffer[keyboard_state.buffer_head as usize];
+        keyboard_state.buffer_head = (keyboard_state.buffer_head + 1) % 256;
+        
+        c
+    }
+}
+
+// Check if character is available
+pub fn char_available() -> bool {
+    unsafe {
+        keyboard_state.buffer_head != keyboard_state.buffer_tail
+    }
+}
+
+// Read buffer into user buffer
+pub fn read_buffer(buffer: *mut u8, count: u32) -> isize {
+    let mut bytes_read = 0;
+    
+    while bytes_read < count && char_available() {
+        unsafe {
+            let c = read_char();
+            *buffer.offset(bytes_read as isize) = c;
+            bytes_read += 1;
+        }
+    }
+    
+    bytes_read as isize
+}
+
+// Get keyboard state
+pub fn get_state() -> KeyboardState {
+    unsafe {
+        keyboard_state
+    }
+}
+
+// Set keyboard LEDs
+pub fn set_leds(caps: bool, num: bool, scroll: bool) -> void {
+    unsafe {
+        let leds = (caps as u8) << 2 | (num as u8) << 1 | (scroll as u8);
+        
+        // Wait for keyboard to be ready
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x02 != 0 {
+            cpu::nop();
+        }
+        
+        // Send LED command
+        cpu::outb(KEYBOARD_DATA_PORT, 0xED);
+        
+        // Wait for keyboard to be ready
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x02 != 0 {
+            cpu::nop();
+        }
+        
+        // Send LED data
+        cpu::outb(KEYBOARD_DATA_PORT, leds);
+    }
+}
+
+// Set scancode set
+pub fn set_scancode_set(set: ScancodeSet) -> bool {
+    unsafe {
+        // Wait for keyboard to be ready
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x02 != 0 {
+            cpu::nop();
+        }
+        
+        // Send set scancode command
+        cpu::outb(KEYBOARD_DATA_PORT, 0xF0);
+        
+        // Wait for keyboard to be ready
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x02 != 0 {
+            cpu::nop();
+        }
+        
+        // Send scancode set
+        cpu::outb(KEYBOARD_DATA_PORT, set as u8);
+        
+        // Read response
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x01 == 0 {
+            cpu::nop();
+        }
+        
+        let response = cpu::inb(KEYBOARD_DATA_PORT);
+        response == 0xFA // ACK
+    }
+}
+
+// Test keyboard functionality
+pub fn test() -> bool {
+    // Send self-test command
+    unsafe {
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x02 != 0 {
+            cpu::nop();
+        }
+        
+        cpu::outb(KEYBOARD_DATA_PORT, 0xFF);
+        
+        // Wait for response
+        while cpu::inb(KEYBOARD_STATUS_PORT) & 0x01 == 0 {
+            cpu::nop();
+        }
+        
+        let response = cpu::inb(KEYBOARD_DATA_PORT);
+        response == 0xAA // Test passed
+    }
+}

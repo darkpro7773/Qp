@@ -1,0 +1,79 @@
+// Hello World in Q+
+// Simple example to test basic functionality
+
+module hello.main;
+
+import std.io;
+
+fn main() -> i32 {
+    // Print hello world
+    io::println("Hello, World!");
+    io::println("Welcome to Q+ Programming Language!");
+    
+    // Test basic math
+    let a = 42;
+    let b = 24;
+    let sum = a + b;
+    
+    io::println("42 + 24 = {}", sum);
+    
+    // Test conditions
+    if sum > 50 {
+        io::println("Sum is greater than 50");
+    } else {
+        io::println("Sum is less than or equal to 50");
+    }
+    
+    // Test loops
+    io::print("Numbers: ");
+    for i in 1..=5 {
+        io::print("{} ", i);
+    }
+    io::println("");
+    
+    // Test function
+    let result = factorial(5);
+    io::println("5! = {}", result);
+    
+    // Test struct
+    let person = Person {
+        name: "Alice",
+        age: 30,
+        height: 1.65,
+    };
+    
+    io::println("Person: {} is {} years old, {}m tall", 
+                person.name, person.age, person.height);
+    
+    // Test enum
+    let status = Status::Success;
+    match status {
+        Status::Success => io::println("Operation successful!"),
+        Status::Error(code) => io::println("Error code: {}", code),
+        Status::Pending => io::println("Operation pending..."),
+    }
+    
+    return 0;
+}
+
+// Factorial function
+fn factorial(n: u32) -> u64 {
+    if n <= 1 {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+// Person struct
+struct Person {
+    name: *const char,
+    age: u32,
+    height: f64,
+}
+
+// Status enum
+enum Status {
+    Success,
+    Error(i32),
+    Pending,
+}

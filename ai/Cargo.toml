@@ -1,0 +1,80 @@
+[package]
+name = "qplus-ai"
+version = "0.1.0"
+edition = "2021"
+authors = ["Q+ Team"]
+description = "Q+ AI Engine - Specialized AI for Q+ Development"
+license = "MIT"
+repository = "https://github.com/qplus-lang/qplus-ai"
+keywords = ["ai", "autocomplete", "code-generation", "qplus", "ml"]
+categories = ["development-tools", "text-processing", "algorithms"]
+
+[lib]
+name = "qplus_ai"
+path = "src/lib.rs"
+
+[dependencies]
+# Q+ Compiler
+qpc-compiler = { path = "../compiler" }
+
+# Machine Learning
+ndarray = "0.15"
+ndarray-rand = "0.14"
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Text processing
+regex = "1.0"
+unicode-segmentation = "1.0"
+unicode-normalization = "0.1"
+
+# Data structures
+indexmap = "2.0"
+petgraph = "0.6"
+hashbrown = "0.14"
+
+# Utilities
+thiserror = "1.0"
+anyhow = "1.0"
+log = "0.4"
+once_cell = "1.0"
+uuid = { version = "1.0", features = ["v4"] }
+
+# Performance
+rayon = "1.0"
+crossbeam = "0.8"
+parking_lot = "0.12"
+
+# Serialization
+bincode = "1.0"
+rmp-serde = "1.1"
+
+# Math
+nalgebra = "0.32"
+approx = "0.5"
+
+# File I/O
+tempfile = "3.0"
+
+# Testing
+[dev-dependencies]
+criterion = "0.5"
+proptest = "1.0"
+quickcheck = "1.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+
+[profile.bench]
+debug = true
+
+[[bench]]
+name = "autocomplete_bench"
+harness = false
+
+[[bench]]
+name = "code_generation_bench"
+harness = false

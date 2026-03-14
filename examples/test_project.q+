@@ -1,0 +1,283 @@
+// Q+ Test Project - Complete example to test the IDE
+// This demonstrates all major Q+ features
+
+module test.main;
+
+import std.io;
+import std.memory;
+import std.cpu;
+
+// Test basic types and variables
+const PI: f64 = 3.14159265359;
+const BUFFER_SIZE: usize = 1024;
+
+// Test struct with methods
+struct Point {
+    x: f32,
+    y: f32,
+}
+
+impl Point {
+    fn new(x: f32, y: f32) -> Self {
+        return Self { x, y };
+    }
+    
+    fn distance(&self, other: &Point) -> f32 {
+        let dx = self.x - other.x;
+        let dy = self.y - other.y;
+        return (dx * dx + dy * dy).sqrt();
+    }
+    
+    fn translate(&mut self, dx: f32, dy: f32) -> void {
+        self.x += dx;
+        self.y += dy;
+    }
+}
+
+// Test enum with data
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+// Test generic function
+fn max<T: Comparable>(a: T, b: T) -> T {
+    return if a > b { a } else { b };
+}
+
+// Test unsafe operations
+fn read_port(port: u16) -> u8 {
+    unsafe {
+        return cpu::inb(port);
+    }
+}
+
+fn write_port(port: u16, value: u8) -> void {
+    unsafe {
+        cpu::outb(port, value);
+    }
+}
+
+// Test memory management
+fn test_memory() -> Result<*mut u8, *const char> {
+    let ptr = memory::allocate(BUFFER_SIZE);
+    
+    if ptr == null as *mut u8 {
+        return Err("Failed to allocate memory");
+    }
+    
+    // Test pointer operations
+    unsafe {
+        *ptr = 42;
+        let value = *ptr;
+        io::println("Allocated value: {}", value);
+    }
+    
+    return Ok(ptr);
+}
+
+// Test interrupts
+interrupt fn timer_handler() -> void {
+    static mut tick_count: u64 = 0;
+    
+    unsafe {
+        tick_count += 1;
+        if tick_count % 100 == 0 {
+            io::println("Timer tick: {}", tick_count);
+        }
+    }
+    
+    // Send EOI
+    write_port(0x20, 0x20);
+}
+
+// Test kernel entry point
+#[no_mangle]
+pub fn kernel_main() -> void {
+    io::println("=== Q+ Test Kernel ===");
+    
+    // Test basic output
+    io::println("Hello from Q+ kernel!");
+    io::println("PI value: {}", PI);
+    
+    // Test struct operations
+    let mut p1 = Point::new(10.0, 20.0);
+    let p2 = Point::new(30.0, 40.0);
+    
+    io::println("Point 1: ({}, {})", p1.x, p1.y);
+    io::println("Point 2: ({}, {})", p2.x, p2.y);
+    io::println("Distance: {}", p1.distance(&p2));
+    
+    p1.translate(5.0, 5.0);
+    io::println("Translated P1: ({}, {})", p1.x, p1.y);
+    
+    // Test generic function
+    let max_val = max(10, 20);
+    io::println("Max of 10 and 20: {}", max_val);
+    
+    // Test memory allocation
+    match test_memory() {
+        Ok(ptr) => {
+            io::println("Memory test successful!");
+            memory::deallocate(ptr);
+        }
+        Err(msg) => {
+            io::println("Memory test failed: {}", msg);
+        }
+    }
+    
+    // Test unsafe operations
+    let keyboard_status = read_port(0x64);
+    io::println("Keyboard status: 0x{:x}", keyboard_status);
+    
+    // Test loops and arrays
+    let numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let mut sum = 0;
+    
+    for num in numbers {
+        sum += num;
+    }
+    
+    io::println("Sum of 1..10: {}", sum);
+    
+    // Test pattern matching
+    let result = test_operation(10, 0);
+    match result {
+        Ok(value) => io::println("Operation result: {}", value),
+        Err(error) => io::println("Operation error: {}", error),
+    }
+    
+    // Test async operations (simulated)
+    let future = async_operation();
+    io::println("Async operation started...");
+    
+    // Main kernel loop
+    io::println("Entering kernel loop...");
+    loop {
+        // Simulate kernel work
+        cpu::halt();
+        
+        // Check for events
+        let events = check_events();
+        if events > 0 {
+            io::println("Processed {} events", events);
+        }
+    }
+}
+
+// Test function with error handling
+fn test_operation(a: i32, b: i32) -> Result<i32, *const char> {
+    if b == 0 {
+        return Err("Division by zero");
+    }
+    
+    return Ok(a / b);
+}
+
+// Test async function
+async fn async_operation() -> i32 {
+    // Simulate async work
+    await simulate_delay(1000);
+    return 42;
+}
+
+// Test await helper
+async fn simulate_delay(ms: u32) -> void {
+    // This would integrate with kernel timer
+    // For now, just a placeholder
+}
+
+// Test event checking
+fn check_events() -> u32 {
+    // Simulate checking for pending events
+    return 0;
+}
+
+// Test trait
+trait Comparable {
+    fn gt(self, other: Self) -> bool;
+}
+
+impl Comparable for i32 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+impl Comparable for f32 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+impl Comparable for f64 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+// Test macro
+macro debug_print(args: ...) -> void {
+    if comptime cfg!(debug) {
+        io::print("[DEBUG] ");
+        io::println(args);
+    }
+}
+
+// Test comptime configuration
+const DEBUG_MODE: bool = true;
+const VERSION: *const char = "1.0.0";
+
+comptime if DEBUG_MODE {
+    const LOG_LEVEL: u32 = 1;
+} else {
+    const LOG_LEVEL: u32 = 0;
+}
+
+// Test build information
+comptime fn get_build_time() -> *const char {
+    // This would be replaced by build script
+    "2024-01-01 12:00:00"
+}
+
+// Test system information
+pub fn get_system_info() -> SystemInfo {
+    return SystemInfo {
+        version: VERSION,
+        build_time: get_build_time(),
+        debug_mode: DEBUG_MODE,
+        log_level: LOG_LEVEL,
+    };
+}
+
+struct SystemInfo {
+    version: *const char,
+    build_time: *const char,
+    debug_mode: bool,
+    log_level: u32,
+}
+
+// Test unit tests
+#[test]
+fn test_point_operations() -> void {
+    let p1 = Point::new(0.0, 0.0);
+    let p2 = Point::new(3.0, 4.0);
+    
+    assert(p1.distance(&p2) == 5.0);
+    debug_print("Point operations test passed!");
+}
+
+#[test]
+fn test_generic_max() -> void {
+    assert(max(10, 20) == 20);
+    assert(max(3.14, 2.71) == 3.14);
+    debug_print("Generic max test passed!");
+}
+
+#[test]
+fn test_memory_allocation() -> void {
+    let ptr = memory::allocate(100);
+    assert(ptr != null as *mut u8);
+    memory::deallocate(ptr);
+    debug_print("Memory allocation test passed!");
+}

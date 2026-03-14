@@ -1,0 +1,379 @@
+// Q+ Hello World Example
+// A simple "Hello, World!" program in Q+
+
+module hello.main;
+
+import std.io;
+
+fn main() -> i32 {
+    // Print hello world
+    io::println("Hello, World!");
+    
+    // Print some numbers
+    io::print("Numbers: ");
+    for i in 0..10 {
+        io::print(i);
+        io::print(" ");
+    }
+    io::println("");
+    
+    // Test conditionals
+    let x = 42;
+    if x > 40 {
+        io::println("x is greater than 40");
+    } else {
+        io::println("x is not greater than 40");
+    }
+    
+    // Test loops
+    let mut sum = 0;
+    for i in 1..=100 {
+        sum += i;
+    }
+    io::print("Sum of 1..100 = ");
+    io::println(sum);
+    
+    // Test functions
+    let result = factorial(5);
+    io::print("5! = ");
+    io::println(result);
+    
+    // Test structs
+    let person = Person {
+        name: "Alice",
+        age: 30,
+        height: 1.65,
+    };
+    
+    io::print("Person: ");
+    io::println(person);
+    
+    // Test enums
+    let status = Status::Success;
+    match status {
+        Status::Success => io::println("Operation successful!"),
+        Status::Error(code) => {
+            io::print("Error code: ");
+            io::println(code);
+        }
+        Status::Pending => io::println("Operation pending..."),
+    }
+    
+    // Test arrays
+    let numbers = [1, 2, 3, 4, 5];
+    io::print("Array: ");
+    for num in numbers {
+        io::print(num);
+        io::print(" ");
+    }
+    io::println("");
+    
+    // Test pointers (safe)
+    let value = 42;
+    let ptr = &value;
+    io::print("Value via pointer: ");
+    io::println(*ptr);
+    
+    // Test unsafe operations
+    unsafe {
+        io::println("Entering unsafe block...");
+        
+        // Raw pointer operations
+        let raw_ptr = value as *mut i32;
+        *raw_ptr = 100;
+        
+        io::print("Modified value: ");
+        io::println(*raw_ptr);
+        
+        io::println("Exiting unsafe block...");
+    }
+    
+    // Test error handling
+    match divide(10, 2) {
+        Ok(result) => {
+            io::print("10 / 2 = ");
+            io::println(result);
+        }
+        Err(message) => {
+            io::println("Error: " + message);
+        }
+    }
+    
+    match divide(10, 0) {
+        Ok(result) => {
+            io::print("10 / 0 = ");
+            io::println(result);
+        }
+        Err(message) => {
+            io::println("Error: " + message);
+        }
+    }
+    
+    return 0;
+}
+
+// Factorial function
+fn factorial(n: u32) -> u64 {
+    if n <= 1 {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+// Person struct
+struct Person {
+    name: *const char,
+    age: u32,
+    height: f64,
+}
+
+// Status enum
+enum Status {
+    Success,
+    Error(i32),
+    Pending,
+}
+
+// Division with error handling
+fn divide(a: f64, b: f64) -> Result<f64, *const char> {
+    if b == 0.0 {
+        return Err("Division by zero");
+    }
+    return Ok(a / b);
+}
+
+// Generic function
+fn max<T: Comparable>(a: T, b: T) -> T {
+    if a > b {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+// Trait for comparable types
+trait Comparable {
+    fn gt(self, other: Self) -> bool;
+}
+
+// Implement Comparable for basic types
+impl Comparable for i32 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+impl Comparable for f64 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+impl Comparable for u32 {
+    fn gt(self, other: Self) -> bool {
+        return self > other;
+    }
+}
+
+// Recursive Fibonacci
+fn fibonacci(n: u32) -> u64 {
+    match n {
+        0 => 0,
+        1 => 1,
+        _ => fibonacci(n - 1) + fibonacci(n - 2),
+    }
+}
+
+// GCD function
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        return a;
+    }
+    return gcd(b, a % b);
+}
+
+// String length function
+fn string_length(s: *const char) -> u32 {
+    let mut len = 0;
+    unsafe {
+        while *s.offset(len as isize) != '\0' {
+            len += 1;
+        }
+    }
+    return len;
+}
+
+// String copy function
+fn string_copy(dest: *mut char, src: *const char) -> void {
+    unsafe {
+        let mut i = 0;
+        loop {
+            let c = *src.offset(i);
+            *dest.offset(i) = c;
+            if c == '\0' {
+                break;
+            }
+            i += 1;
+        }
+    }
+}
+
+// String compare function
+fn string_compare(s1: *const char, s2: *const char) -> i32 {
+    unsafe {
+        let mut i = 0;
+        loop {
+            let c1 = *s1.offset(i);
+            let c2 = *s2.offset(i);
+            
+            if c1 != c2 {
+                return (c1 as i32) - (c2 as i32);
+            }
+            
+            if c1 == '\0' {
+                return 0;
+            }
+            
+            i += 1;
+        }
+    }
+}
+
+// Test function for arrays
+fn sum_array(arr: []i32) -> i32 {
+    let mut sum = 0;
+    for i in 0..arr.len {
+        sum += arr[i];
+    }
+    return sum;
+}
+
+// Test function for tuples
+fn swap_tuple<T, U>(t: (T, U)) -> (U, T) {
+    return (t.1, t.0);
+}
+
+// Test function for options
+fn safe_divide(a: f64, b: f64) -> Option<f64> {
+    if b == 0.0 {
+        return None;
+    }
+    return Some(a / b);
+}
+
+// Test function for vectors (simplified)
+struct Vector<T> {
+    data: *mut T,
+    size: u32,
+    capacity: u32,
+}
+
+impl<T> Vector<T> {
+    fn new() -> Self {
+        return Self {
+            data: null as *mut T,
+            size: 0,
+            capacity: 0,
+        };
+    }
+    
+    fn push(&mut self, item: T) -> void {
+        if self.size >= self.capacity {
+            self.resize();
+        }
+        
+        unsafe {
+            *self.data.offset(self.size as isize) = item;
+        }
+        self.size += 1;
+    }
+    
+    fn get(&self, index: u32) -> Option<&T> {
+        if index < self.size {
+            unsafe {
+                return Some(&*self.data.offset(index as isize));
+            }
+        }
+        return None;
+    }
+    
+    fn resize(&mut self) -> void {
+        let new_capacity = if self.capacity == 0 {
+            4
+        } else {
+            self.capacity * 2
+        };
+        
+        unsafe {
+            let new_data = memory::allocate(new_capacity * sizeof(T)) as *mut T;
+            
+            // Copy old data
+            for i in 0..self.size {
+                *new_data.offset(i as isize) = *self.data.offset(i as isize);
+            }
+            
+            // Free old data
+            if self.data != null as *mut T {
+                memory::deallocate(self.data as *mut void);
+            }
+            
+            self.data = new_data;
+            self.capacity = new_capacity;
+        }
+    }
+}
+
+impl<T> Drop for Vector<T> {
+    fn drop(&mut self) -> void {
+        unsafe {
+            if self.data != null as *mut T {
+                memory::deallocate(self.data as *mut void);
+            }
+        }
+    }
+}
+
+// Memory management functions (would be in stdlib)
+mod memory {
+    pub fn allocate(size: u32) -> *mut void {
+        // Implementation would call kernel allocator
+        return null as *mut void;
+    }
+    
+    pub fn deallocate(ptr: *mut void) -> void {
+        // Implementation would call kernel deallocator
+    }
+}
+
+// Constants
+const PI: f64 = 3.141592653589793;
+const E: f64 = 2.718281828459045;
+const GOLDEN_RATIO: f64 = 1.618033988749895;
+
+// Compile-time calculations
+const FACTORIAL_5: u64 = comptime factorial(5);
+const FIBONACCI_10: u64 = comptime fibonacci(10);
+
+// Test macro
+macro debug_print(args: ...) -> void {
+    if comptime cfg!(debug) {
+        io::print("[DEBUG] ");
+        io::println(args);
+    }
+}
+
+// Comptime configuration
+const DEBUG_MODE: bool = true;
+
+// Test compile-time condition
+comptime if DEBUG_MODE {
+    const LOG_LEVEL: u32 = 1;
+} else {
+    const LOG_LEVEL: u32 = 0;
+}
+
+// Entry point for the program
+#[no_mangle]
+pub fn _start() -> i32 {
+    return main();
+}

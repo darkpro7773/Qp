@@ -1,0 +1,549 @@
+// Q+ Standard Library - Memory Management
+// Provides memory allocation and management functions for Q+ kernels
+
+module std.memory;
+
+import std.cpu;
+import std.interrupts;
+
+// Memory layout constants
+const PAGE_SIZE: usize = 4096;
+const PAGE_SHIFT: u32 = 12;
+const PAGE_MASK: usize = !(PAGE_SIZE - 1);
+
+// Memory regions
+enum MemoryRegion {
+    Available,
+    Reserved,
+    Kernel,
+    KernelHeap,
+    User,
+    Framebuffer,
+}
+
+// Memory map entry
+struct MemoryMapEntry {
+    base: u64,
+    size: u64,
+    region_type: MemoryRegion,
+    next: *mut MemoryMapEntry,
+}
+
+// Physical memory manager
+struct PhysicalMemoryManager {
+    total_frames: u64,
+    free_frames: u64,
+    used_frames: u64,
+    bitmap: *mut u8,
+    bitmap_size: u64,
+}
+
+static mut pmm: PhysicalMemoryManager;
+
+// Virtual memory manager
+struct VirtualMemoryManager {
+    kernel_page_directory: *mut PageDirectory,
+    current_page_directory: *mut PageDirectory,
+    heap_start: u64,
+    heap_end: u64,
+    heap_max: u64,
+}
+
+static mut vmm: VirtualMemoryManager;
+
+// Page table entry
+#[repr(C, packed)]
+struct PageTableEntry {
+    present: bool,
+    writable: bool,
+    user: bool,
+    write_through: bool,
+    cache_disable: bool,
+    accessed: bool,
+    dirty: bool,
+    pat: bool,
+    global: bool,
+    available: u3,
+    frame: u40,
+}
+
+// Page directory
+struct PageDirectory {
+    entries: [512]PageTableEntry,
+}
+
+// Page table
+struct PageTable {
+    entries: [512]PageTableEntry,
+}
+
+// Initialize memory management
+pub fn init() -> void {
+    unsafe {
+        // Initialize physical memory manager
+        pmm = PhysicalMemoryManager {
+            total_frames: 0,
+            free_frames: 0,
+            used_frames: 0,
+            bitmap: null as *mut u8,
+            bitmap_size: 0,
+        };
+        
+        // Initialize virtual memory manager
+        vmm = VirtualMemoryManager {
+            kernel_page_directory: null as *mut PageDirectory,
+            current_page_directory: null as *mut PageDirectory,
+            heap_start: 0,
+            heap_end: 0,
+            heap_max: 0,
+        };
+        
+        // Initialize physical memory
+        init_physical_memory();
+        
+        // Initialize virtual memory
+        init_virtual_memory();
+        
+        // Initialize kernel heap
+        init_kernel_heap();
+    }
+}
+
+// Initialize physical memory manager
+fn init_physical_memory() -> void {
+    unsafe {
+        // Get memory map from bootloader
+        let memory_map = get_memory_map();
+        let mut total_memory = 0;
+        
+        // Calculate total memory and frames
+        for entry in memory_map {
+            if entry.region_type == MemoryRegion::Available {
+                total_memory += entry.size;
+            }
+        }
+        
+        pmm.total_frames = total_memory / PAGE_SIZE;
+        pmm.free_frames = pmm.total_frames;
+        pmm.used_frames = 0;
+        
+        // Allocate bitmap for physical frames
+        pmm.bitmap_size = (pmm.total_frames + 7) / 8;
+        pmm.bitmap = allocate_bitmap(pmm.bitmap_size);
+        
+        // Mark all frames as used initially
+        for i in 0..pmm.bitmap_size {
+            pmm.bitmap[i] = 0xFF;
+        }
+        
+        // Mark available frames as free
+        for entry in memory_map {
+            if entry.region_type == MemoryRegion::Available {
+                let start_frame = entry.base / PAGE_SIZE;
+                let end_frame = (entry.base + entry.size) / PAGE_SIZE;
+                
+                for frame in start_frame..end_frame {
+                    set_frame_available(frame);
+                }
+            }
+        }
+        
+        // Mark kernel frames as used
+        let kernel_start = 0x100000 / PAGE_SIZE; // 1MB
+        let kernel_end = get_kernel_end() / PAGE_SIZE;
+        
+        for frame in kernel_start..kernel_end {
+            set_frame_used(frame);
+        }
+    }
+}
+
+// Initialize virtual memory manager
+fn init_virtual_memory() -> void {
+    unsafe {
+        // Create kernel page directory
+        vmm.kernel_page_directory = create_page_directory();
+        vmm.current_page_directory = vmm.kernel_page_directory;
+        
+        // Map kernel space
+        map_kernel_space();
+        
+        // Enable paging
+        enable_paging();
+    }
+}
+
+// Initialize kernel heap
+fn init_kernel_heap() -> void {
+    unsafe {
+        vmm.heap_start = 0x20000000; // 512MB
+        vmm.heap_end = vmm.heap_start;
+        vmm.heap_max = 0x24000000; // 576MB (64MB heap)
+        
+        // Map heap pages
+        let heap_pages = (vmm.heap_max - vmm.heap_start) / PAGE_SIZE;
+        for i in 0..heap_pages {
+            let frame = allocate_frame();
+            map_page(
+                vmm.heap_start + i * PAGE_SIZE,
+                frame * PAGE_SIZE,
+                PageFlags::PRESENT | PageFlags::WRITABLE
+            );
+        }
+    }
+}
+
+// Allocate a physical frame
+pub fn allocate_frame() -> u64 {
+    unsafe {
+        for i in 0..pmm.total_frames {
+            if is_frame_available(i) {
+                set_frame_used(i);
+                pmm.free_frames -= 1;
+                pmm.used_frames += 1;
+                return i;
+            }
+        }
+        panic("Out of memory: no free frames available");
+    }
+}
+
+// Deallocate a physical frame
+pub fn deallocate_frame(frame: u64) -> void {
+    unsafe {
+        if is_frame_used(frame) {
+            set_frame_available(frame);
+            pmm.free_frames += 1;
+            pmm.used_frames -= 1;
+        }
+    }
+}
+
+// Allocate memory
+pub fn allocate(size: usize) -> *mut void {
+    unsafe {
+        // Align size to 8 bytes
+        let aligned_size = (size + 7) & !7;
+        
+        // Check if heap has enough space
+        if vmm.heap_end + aligned_size > vmm.heap_max {
+            // Expand heap if possible
+            expand_heap(aligned_size);
+        }
+        
+        if vmm.heap_end + aligned_size > vmm.heap_max {
+            return null as *mut void;
+        }
+        
+        let ptr = vmm.heap_end as *mut void;
+        vmm.heap_end += aligned_size;
+        
+        return ptr;
+    }
+}
+
+// Deallocate memory
+pub fn deallocate(ptr: *mut void) -> void {
+    // Simple implementation - in a real kernel, we'd need a proper allocator
+    // For now, we'll just ignore deallocation (memory leak)
+}
+
+// Reallocate memory
+pub fn reallocate(ptr: *mut void, old_size: usize, new_size: usize) -> *mut void {
+    let new_ptr = allocate(new_size);
+    
+    if ptr != null as *mut void && old_size > 0 {
+        // Copy old data
+        let copy_size = if old_size < new_size { old_size } else { new_size };
+        unsafe {
+            memory_copy(new_ptr, ptr, copy_size);
+        }
+    }
+    
+    return new_ptr;
+}
+
+// Map a virtual page to a physical frame
+pub fn map_page(virtual_addr: u64, physical_addr: u64, flags: PageFlags) -> void {
+    unsafe {
+        let page_dir = vmm.current_page_directory;
+        let page_dir_index = (virtual_addr >> 22) & 0x3FF;
+        let page_table_index = (virtual_addr >> 12) & 0x3FF;
+        
+        // Get or create page table
+        let page_table = get_or_create_page_table(page_dir, page_dir_index);
+        
+        // Set page table entry
+        let entry = &mut page_table.entries[page_table_index];
+        entry.present = flags.contains(PageFlags::PRESENT);
+        entry.writable = flags.contains(PageFlags::WRITABLE);
+        entry.user = flags.contains(PageFlags::USER);
+        entry.frame = (physical_addr >> 12) as u40;
+        
+        // Invalidate TLB
+        invalidate_page(virtual_addr);
+    }
+}
+
+// Unmap a virtual page
+pub fn unmap_page(virtual_addr: u64) -> void {
+    unsafe {
+        let page_dir = vmm.current_page_directory;
+        let page_dir_index = (virtual_addr >> 22) & 0x3FF;
+        let page_table_index = (virtual_addr >> 12) & 0x3FF;
+        
+        let page_table = get_page_table(page_dir, page_dir_index);
+        if page_table != null as *mut PageTable {
+            let entry = &mut page_table.entries[page_table_index];
+            entry.present = false;
+            
+            // Invalidate TLB
+            invalidate_page(virtual_addr);
+        }
+    }
+}
+
+// Page flags
+struct PageFlags {
+    bits: u8,
+}
+
+impl PageFlags {
+    const PRESENT: Self = Self { bits: 1 << 0 };
+    const WRITABLE: Self = Self { bits: 1 << 1 };
+    const USER: Self = Self { bits: 1 << 2 };
+    const WRITE_THROUGH: Self = Self { bits: 1 << 3 };
+    const CACHE_DISABLE: Self = Self { bits: 1 << 4 };
+    const ACCESSED: Self = Self { bits: 1 << 5 };
+    const DIRTY: Self = Self { bits: 1 << 6 };
+    const GLOBAL: Self = Self { bits: 1 << 8 };
+    
+    fn contains(&self, other: Self) -> bool {
+        self.bits & other.bits != 0
+    }
+}
+
+// Helper functions
+fn get_memory_map() -> *mut MemoryMapEntry {
+    // This would be provided by the bootloader
+    null as *mut MemoryMapEntry
+}
+
+fn get_kernel_end() -> u64 {
+    // This would be provided by the linker script
+    0x200000 // Placeholder
+}
+
+fn allocate_bitmap(size: u64) -> *mut u8 {
+    // Allocate memory for bitmap
+    let ptr = allocate(size as usize) as *mut u8;
+    
+    // Initialize bitmap
+    for i in 0..size {
+        unsafe {
+            ptr[i] = 0;
+        }
+    }
+    
+    return ptr;
+}
+
+fn set_frame_available(frame: u64) -> void {
+    unsafe {
+        let byte_index = frame / 8;
+        let bit_index = frame % 8;
+        pmm.bitmap[byte_index] &= !(1 << bit_index);
+    }
+}
+
+fn set_frame_used(frame: u64) -> void {
+    unsafe {
+        let byte_index = frame / 8;
+        let bit_index = frame % 8;
+        pmm.bitmap[byte_index] |= 1 << bit_index;
+    }
+}
+
+fn is_frame_available(frame: u64) -> bool {
+    unsafe {
+        let byte_index = frame / 8;
+        let bit_index = frame % 8;
+        (pmm.bitmap[byte_index] & (1 << bit_index)) == 0
+    }
+}
+
+fn is_frame_used(frame: u64) -> bool {
+    !is_frame_available(frame)
+}
+
+fn create_page_directory() -> *mut PageDirectory {
+    let page_dir = allocate(sizeof(PageDirectory)) as *mut PageDirectory;
+    
+    // Initialize all entries as not present
+    unsafe {
+        for i in 0..512 {
+            page_dir.entries[i] = PageTableEntry {
+                present: false,
+                writable: false,
+                user: false,
+                write_through: false,
+                cache_disable: false,
+                accessed: false,
+                dirty: false,
+                pat: false,
+                global: false,
+                available: 0,
+                frame: 0,
+            };
+        }
+    }
+    
+    return page_dir;
+}
+
+fn get_or_create_page_table(page_dir: *mut PageDirectory, index: usize) -> *mut PageTable {
+    unsafe {
+        let entry = &page_dir.entries[index];
+        
+        if !entry.present {
+            // Create new page table
+            let page_table = create_page_table();
+            let frame = allocate_frame();
+            
+            entry.present = true;
+            entry.writable = true;
+            entry.user = false;
+            entry.frame = frame as u40;
+            
+            return page_table;
+        } else {
+            // Return existing page table
+            return (entry.frame << 12) as *mut PageTable;
+        }
+    }
+}
+
+fn get_page_table(page_dir: *mut PageDirectory, index: usize) -> *mut PageTable {
+    unsafe {
+        let entry = &page_dir.entries[index];
+        
+        if entry.present {
+            return (entry.frame << 12) as *mut PageTable;
+        } else {
+            return null as *mut PageTable;
+        }
+    }
+}
+
+fn map_kernel_space() -> void {
+    // Map kernel identity mapping (first 4GB)
+    for i in 0..1024 * 1024 { // 4GB / 4KB
+        map_page(i * PAGE_SIZE, i * PAGE_SIZE, PageFlags::PRESENT | PageFlags::WRITABLE);
+    }
+}
+
+fn enable_paging() -> void {
+    unsafe {
+        let page_dir_addr = vmm.kernel_page_directory as u64;
+        
+        // Set CR3 to page directory address
+        cpu::set_cr3(page_dir_addr);
+        
+        // Enable paging in CR0
+        let mut cr0 = cpu::get_cr0();
+        cr0 |= 0x80000000; // PG bit
+        cpu::set_cr0(cr0);
+    }
+}
+
+fn expand_heap(size: usize) -> void {
+    // Expand heap by allocating more pages
+    let pages_needed = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+    
+    for i in 0..pages_needed {
+        let frame = allocate_frame();
+        map_page(
+            vmm.heap_end + i * PAGE_SIZE,
+            frame * PAGE_SIZE,
+            PageFlags::PRESENT | PageFlags::WRITABLE
+        );
+    }
+    
+    unsafe {
+        vmm.heap_max += pages_needed * PAGE_SIZE;
+    }
+}
+
+fn invalidate_page(addr: u64) -> void {
+    unsafe {
+        asm volatile (
+            "invlpg (%0)"
+            :
+            : "r"(addr)
+            : "memory"
+        );
+    }
+}
+
+fn memory_copy(dest: *mut void, src: *const void, count: usize) -> void {
+    unsafe {
+        let d = dest as *mut u8;
+        let s = src as *const u8;
+        
+        for i in 0..count {
+            d[i] = s[i];
+        }
+    }
+}
+
+// Memory statistics
+pub fn get_total_memory() -> u64 {
+    unsafe {
+        pmm.total_frames * PAGE_SIZE
+    }
+}
+
+pub fn get_free_memory() -> u64 {
+    unsafe {
+        pmm.free_frames * PAGE_SIZE
+    }
+}
+
+pub fn get_used_memory() -> u64 {
+    unsafe {
+        pmm.used_frames * PAGE_SIZE
+    }
+}
+
+// Memory debugging
+pub fn print_memory_info() -> void {
+    unsafe {
+        println("Memory Information:");
+        println("  Total frames: {}", pmm.total_frames);
+        println("  Free frames: {}", pmm.free_frames);
+        println("  Used frames: {}", pmm.used_frames);
+        println("  Total memory: {} MB", get_total_memory() / (1024 * 1024));
+        println("  Free memory: {} MB", get_free_memory() / (1024 * 1024));
+        println("  Used memory: {} MB", get_used_memory() / (1024 * 1024));
+        println("  Heap start: 0x{x}", vmm.heap_start);
+        println("  Heap end: 0x{x}", vmm.heap_end);
+        println("  Heap max: 0x{x}", vmm.heap_max);
+    }
+}
+
+// Panic function for memory errors
+fn panic(message: *const char) -> void {
+    // This would call the kernel panic function
+    unsafe {
+        asm volatile (
+            "cli\n"
+            "jmp .\n"
+        );
+    }
+}
+
+// Sizeof helper
+fn sizeof<T>() -> usize {
+    // This would be implemented with compiler intrinsics
+    0 // Placeholder
+}
